@@ -4,7 +4,7 @@ Dokumentasi hasil eksekusi dari 25 *test case* keamanan (`TC-01` s.d. `TC-25`) s
 
 > **Catatan:**  
 > - Gunakan status `LULUS` (*Passed*), `GAGAL → F-xx` (*Failed*, sertakan ID temuan), atau `BELUM DIUJI` (*Not Tested*).  
-> - Simpan file bukti di folder `docs/evidence/` (misalnya `evidence/tc16.png`), dan pastikan data sensitif (*password*, *token*, *session ID*) **disamarkan/di-blur** sebelum dicantumkan di laporan atau PPT.
+> - Simpan file bukti di folder `docs/evidence/bukti-test-log/` (misalnya `evidence/bukti-test-log/tc16.png`), dan pastikan data sensitif (*password*, *token*, *session ID*) **disamarkan/di-blur** sebelum dicantumkan di laporan atau PPT.
 
 ---
 
