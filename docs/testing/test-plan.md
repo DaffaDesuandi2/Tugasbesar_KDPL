@@ -88,7 +88,7 @@ Membuktikan secara nyata bahwa seluruh kontrol keamanan PosTera berjalan sesuai 
 | Modul Autentikasi & Sesi | Andre | Grace & Arsa |
 | Modul CRUD Artikel & SQLi | Grace | Andre & Daffa |
 | Modul Komentar, Anti-XSS & IDOR | Ragil | Daffa & Arsa |
-| Modul Manajemen Pengguna | Arsa | Ragil & Andre |
+| Modul Manajemen Admin | Arsa | Ragil & Andre |
 | Modul Middleware RBAC & Audit Log | Daffa | Ragil & Grace |
 
 ---
