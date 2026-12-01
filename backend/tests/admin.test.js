@@ -1,12 +1,7 @@
 /**
  * ============================================================================
  * PENGUJIAN KEAMANAN OTOMATIS (AUTOMATED SECURITY TEST) - MODUL MANAJEMEN ADMIN
- * 
- * Tujuan Pengujian:
- * 1. Memverifikasi prinsip "Deny by Default" pada rute sensitif Admin.
- * 2. Mencegah ancaman OWASP Top 10 A01: Broken Access Control (BOLA/IDOR/Privilege Escalation).
- * 3. Memverifikasi kontrol otorisasi server-side (SR-AUTHZ-01).
- * 4. Memastikan pencegahan kebocoran data sensitif / Information Disclosure (CWE-200).
+ * Diselaraskan dengan 5 Test Case pada docs/testing/test-cases.md (TC-16 s.d. TC-20)
  * ============================================================================
  */
 
@@ -16,59 +11,60 @@ import app from '../server.js';
 import { initDatabase, pool } from '../database.js';
 import { hashPassword } from '../security.js';
 
-let server;
-let baseUrl;
+let server; // Menyimpan instance HTTP server Express selama pengujian berlangsung
+let baseUrl; // Alamat URL lokal dinamis (mis. http://127.0.0.1:54321)
 
-// 1. SETUP SEBELUM SEMUA TEST DIMULAI
-// Menjalankan server Express pada port acak (port 0) untuk keperluan testing HTTP secara nyata
+// 1. SETUP AWAL: Dijalankan 1 kali sebelum seluruh test case dimulai
 before(async () => {
-  await initDatabase();
+  await initDatabase(); // Pastikan seluruh tabel & constraint database sudah tersedia
   await new Promise((resolve) => {
+    // Port 0 meminta OS memilih port acak yang sedang kosong agar tidak bentrok dengan server dev (port 8000)
     server = app.listen(0, () => {
-      const port = server.address().port;
-      baseUrl = `http://127.0.0.1:${port}`;
-      resolve();
+      const port = server.address().port; // Ambil nomor port acak yang diberikan OS
+      baseUrl = `http://127.0.0.1:${port}`; // Susun base URL untuk dipakai seluruh request fetch()
+      resolve(); // Tandai setup selesai agar test runner bisa lanjut
     });
   });
 });
 
-// 2. TEARDOWN SETELAH SEMUA TEST SELESAI
-// Mematikan server Express dan menutup koneksi database PostgreSQL pool
+// 2. TEARDOWN: Dijalankan 1 kali setelah seluruh test case selesai
 after(async () => {
-  await new Promise((resolve) => server.close(resolve));
-  await pool.end();
+  if (server) {
+    // Tutup server Express agar port dilepas kembali
+    await new Promise((resolve) => server.close(resolve));
+  }
+  await pool.end(); // Tutup semua koneksi PostgreSQL agar proses terminal tidak menggantung
 });
 
-// 3. ISOLASI DATA (SEBELUM SETIAP TEST CASE)
-// Membersihkan tabel sesi dan tabel users agar data uji tidak saling mengotori antar-test case
+// 3. ISOLASI DATA: Dijalankan ulang sebelum SETIAP test() agar data antar-test tidak saling mencemari
 beforeEach(async () => {
+  // Urutan DELETE wajib dari tabel anak ke induk karena ada Foreign Key menuju tabel users
+  await pool.query('DELETE FROM audit_logs');
   await pool.query('DELETE FROM sessions');
   await pool.query('DELETE FROM users');
 });
 
 /**
- * HELPER FUNCTION: createUserAndSession
- * Fungsi bantuan untuk membuat akun pengguna (admin/user) beserta token sesi valid
- * langsung di database untuk mempermudah simulasi pengujian HTTP.
+ * HELPER: createUserAndSession
+ * Membuat akun uji & sesi aktif langsung di DB agar test tidak bergantung pada alur register/login.
  */
 async function createUserAndSession({ name, email, password, role = 'mahasiswa', isActive = true }) {
-  // Hash password dengan bcrypt sesuai standar keamanan (SR-AUTH-01)
-  const pwdHash = await hashPassword(password);
-
-  // Simpan pengguna ke tabel users
+  const pwdHash = await hashPassword(password); // Hash password dengan bcrypt sesuai SR-AUTH-01
+  // Parameterized query ($1..$5) mencegah SQL Injection dan RETURNING langsung mengembalikan baris yang baru dibuat
   const userRes = await pool.query(
     `INSERT INTO users (name, email, password_hash, role, is_active, failed_login_attempts, created_at, updated_at)
      VALUES ($1, $2, $3, $4, $5, 0, NOW(), NOW())
      RETURNING id, name, email, role, is_active`,
     [name, email, pwdHash, role, isActive]
   );
-  const user = userRes.rows[0];
+  const user = userRes.rows[0]; // Ambil objek user hasil INSERT
 
-  // Buat sesi autentikasi yang berlaku selama 24 jam ke depan
+  // Generate ID sesi acak unik: toString(36) mengubah angka acak ke huruf+angka (base-36), slice(2) membuang "0."
   const sessionId = `test_sess_${Math.random().toString(36).slice(2)}_${Date.now()}`;
+  // Masa berlaku sesi diset 24 jam ke depan (dalam milidetik)
   const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
-  // Simpan sesi ke tabel sessions
+  // Simpan sesi ke tabel sessions agar dikenali oleh middleware authenticateUser
   await pool.query(
     `INSERT INTO sessions (session_id, user_id, expires_at, created_at)
      VALUES ($1, $2, $3, NOW())`,
@@ -78,350 +74,276 @@ async function createUserAndSession({ name, email, password, role = 'mahasiswa',
   return { user, sessionId };
 }
 
-// ----------------------------------------------------------------------------
-// TEST CASE 1: VERIFIKASI PENGUNJUNG TANPA AUTENTIKASI (ANONYMOUS ACCESS)
-// ----------------------------------------------------------------------------
-test('Security Test 1: Akses rute admin tanpa login harus ditolak (HTTP 401)', async () => {
-  // Skenario: Penyerang atau pengguna publik mencoba menembak URL /api/admin/users langsung tanpa membawa sesi/cookie
-  const res = await fetch(`${baseUrl}/api/admin/users`);
-
-  // Ekspektasi: Server wajib menolak dengan status HTTP 401 Unauthorized
-  assert.strictEqual(res.status, 401, 'Harus merespons 401 jika tanpa sesi autentikasi');
-
-  const data = await res.json();
-  assert.ok(data.detail.includes('Autentikasi'), 'Pesan error harus menginformasikan autentikasi diperlukan');
-});
-
-// ----------------------------------------------------------------------------
-// TEST CASE 2: VERIFIKASI BROKEN ACCESS CONTROL (ROLE-BASED ACCESS CONTROL)
-// ----------------------------------------------------------------------------
-test('Security Test 2 (Broken Access Control): User mahasiswa dilarang mengakses rute admin (HTTP 403)', async () => {
-  // Skenario: Mahasiswa yang terautentikasi (memiliki sesi login sah) mencoba mengakses menu Admin
-  const { sessionId } = await createUserAndSession({
-    name: 'Mahasiswa Tester',
-    email: 'arsa.tester@student.itera.ac.id',
-    password: 'PasswordAman123',
-    role: 'mahasiswa',
-    isActive: true
-  });
-
-  // Kirim request ke endpoint admin dengan membawa token sesi mahasiswa
-  const res = await fetch(`${baseUrl}/api/admin/users`, {
-    headers: { 'Authorization': `Bearer ${sessionId}` }
-  });
-
-  // Ekspektasi: Server wajib menolak dengan HTTP 403 Forbidden (Deny by default untuk role bukan admin)
-  assert.strictEqual(res.status, 403, 'Mahasiswa wajib ditolak dari endpoint admin dengan kode 403');
-
-  const data = await res.json();
-  assert.strictEqual(data.detail, 'Akses ditolak.', 'Detail pesan error harus menyatakan akses ditolak');
-});
-
-// ----------------------------------------------------------------------------
-// TEST CASE 3: VERIFIKASI AKSES SAH OLEH ADMIN (AUTHORIZED ACCESS)
-// ----------------------------------------------------------------------------
-test('Security Test 3: Admin yang sah berhasil mengakses daftar seluruh pengguna (HTTP 200)', async () => {
-  // Skenario: Akun Admin login sah dan ingin melihat daftar user untuk manajemen akun (Fitur F-7)
-  const { sessionId: adminSessionId } = await createUserAndSession({
-    name: 'Admin Utama',
-    email: 'admin.arsa@postera.ac.id',
-    password: 'AdminPassword123',
-    role: 'admin',
-    isActive: true
-  });
-
-  // Buat 1 akun mahasiswa tambahan di database sebagai data pembanding
-  await createUserAndSession({
-    name: 'Mahasiswa PosTera',
-    email: 'mahasiswa1@student.itera.ac.id',
-    password: 'PasswordMhs123',
-    role: 'mahasiswa',
-    isActive: true
-  });
-
-  // Kirim request menggunakan sesi Admin
-  const res = await fetch(`${baseUrl}/api/admin/users`, {
-    headers: { 'Authorization': `Bearer ${adminSessionId}` }
-  });
-
-  // Ekspektasi: Server mengizinkan dengan HTTP 200 OK dan mengembalikan daftar array user
-  assert.strictEqual(res.status, 200, 'Admin yang sah harus diizinkan dengan kode 200');
-
-  const data = await res.json();
-  assert.ok(data.message.includes('Daftar pengguna berhasil dimuat'));
-  assert.strictEqual(data.total, 2, 'Total pengguna harus berjumlah 2 (1 admin + 1 mahasiswa)');
-  assert.strictEqual(data.admin.role, 'admin', 'Data admin yang sedang login harus terverifikasi');
-  assert.strictEqual(Array.isArray(data.users), true, 'Respon users harus berbentuk array');
-  assert.strictEqual(data.users.length, 2);
-});
-
-// ----------------------------------------------------------------------------
-// TEST CASE 4: PENCEGAHAN KEBOCORAN KREDENSIAL (INFORMATION DISCLOSURE / CWE-200)
-// ----------------------------------------------------------------------------
-test('Security Test 4 (Information Disclosure): Respon API dilarang membocorkan password_hash pengguna', async () => {
-  // Skenario: Admin mengambil data daftar pengguna. Sistem harus memastikan kolom sensitif password_hash tidak ikut terkirim.
-  const { sessionId: adminSessionId } = await createUserAndSession({
-    name: 'Admin Audit',
-    email: 'admin.audit@postera.ac.id',
-    password: 'AdminPassword123',
-    role: 'admin',
-    isActive: true
-  });
-
-  const res = await fetch(`${baseUrl}/api/admin/users`, {
-    headers: { 'Authorization': `Bearer ${adminSessionId}` }
-  });
-
-  assert.strictEqual(res.status, 200);
-  const data = await res.json();
-
-  assert.ok(data.users.length > 0, 'Harus ada data user yang dikembalikan');
-
-  // Periksa setiap objek user satu per satu
-  for (const user of data.users) {
-    // KRITIS: password_hash HARUS undefined! Tidak boleh bocor ke client walaupun client-nya adalah Admin!
-    assert.strictEqual(
-      user.password_hash,
-      undefined,
-      'KRITIS: password_hash TIDAK BOLEH bocor pada respon API demi mencegah credential theft (SR-AUTH-01)'
-    );
-    // Pastikan data publik yang aman tetap tersedia
-    assert.ok(user.id, 'ID pengguna harus ada');
-    assert.ok(user.name, 'Nama pengguna harus ada');
-    assert.ok(user.email, 'Email pengguna harus ada');
-    assert.ok(user.role, 'Role pengguna harus ada');
-  }
-});
-
-// ----------------------------------------------------------------------------
-// TEST CASE 5: VERIFIKASI STATUS KEAKTIFAN AKUN (ACCOUNT STATUS CHECK)
-// ----------------------------------------------------------------------------
-test('Security Test 5: Akun admin yang berstatus dinonaktifkan (is_active: false) ditolak dari sistem (HTTP 403)', async () => {
-  // Skenario: Admin yang akunnya telah disuspend/dinonaktifkan mencoba mengakses endpoint
-  const { sessionId: inactiveAdminSessionId } = await createUserAndSession({
-    name: 'Admin Nonaktif',
-    email: 'admin.nonaktif@postera.ac.id',
-    password: 'AdminPassword123',
-    role: 'admin',
-    isActive: false // Akun dalam status non-aktif
-  });
-
-  const res = await fetch(`${baseUrl}/api/admin/users`, {
-    headers: { 'Authorization': `Bearer ${inactiveAdminSessionId}` }
-  });
-
-  // Ekspektasi: Server wajib menolak akun non-aktif dengan status HTTP 403
-  assert.strictEqual(res.status, 403, 'Akun nonaktif tidak boleh diizinkan mengakses sistem');
-
-  const data = await res.json();
-  assert.ok(
-    data.detail.includes('dinonaktifkan') || data.detail.includes('Akses ditolak'),
-    'Pesan penolakan harus jelas'
-  );
-});
-
 /**
- * ============================================================================
- * HELPER FUNCTION: getCsrfToken
- * Mengambil token CSRF valid dari endpoint /api/auth/csrf-token
- * untuk disertakan pada request pengujian mutasi (POST/PUT/PATCH/DELETE)
- * agar lolos dari proteksi CSRF Middleware (SR-AUTH-03).
- * ============================================================================
+ * HELPER: getCsrfToken
+ * Mengambil pasangan token CSRF untuk mekanisme Double Submit Cookie:
+ * request mutasi (POST/PATCH/DELETE) wajib mengirim token sama di header x-csrf-token dan cookie postera_csrf.
  */
 async function getCsrfToken() {
-  const res = await fetch(`${baseUrl}/api/auth/csrf-token`);
-  const data = await res.json();
-  const setCookie = res.headers.get('set-cookie') || '';
+  const res = await fetch(`${baseUrl}/api/auth/csrf-token`); // Minta token CSRF baru dari backend
+  const data = await res.json(); // Ambil nilai token dari JSON respons
+
+  const setCookie = res.headers.get('set-cookie') || ''; // Baca header Set-Cookie dari respons server
+  // Regex /postera_csrf=([^;]+)/ mengekstrak nilai cookie postera_csrf sebelum tanda ';' pertama
   const match = setCookie.match(/postera_csrf=([^;]+)/);
   const token = data.csrfToken;
+  // Jika Set-Cookie ada, gunakan nilainya; jika tidak, susun manual dari token JSON
   const cookieHeader = match ? `postera_csrf=${match[1]}` : `postera_csrf=${token}`;
 
   return { token, cookieHeader };
 }
 
-// ============================================================================
-// TEST CASE 6 (UJI POSITIF): ADMIN MENGUBAH STATUS KEAKTIFAN USER & AUDIT LOG
-// 
-// Kebutuhan Keamanan: SR-AUTHZ-01 (Otorisasi Admin) & SR-AUD-01 (Audit Trail)
-// Sudut Pengujian: Positif (Alur kerja operasional normal yang sah)
-// Deskripsi: Membuktikan bahwa Admin yang sah dapat menonaktifkan akun mahasiswa
-//            yang melanggar aturan, dan sistem secara otomatis mencatat bukti aksi
-//            tersebut ke dalam tabel audit_logs untuk kebutuhan investigasi forensik.
-// ============================================================================
-test('Security Test 6: Admin berhasil menonaktifkan pengguna & mencatat audit log (HTTP 200)', async () => {
-  // 1. SETUP CSRF: Mengambil token CSRF agar lolos dari proteksi anti-CSRF
-  const { token: csrfToken, cookieHeader } = await getCsrfToken();
+/**
+ * HELPER: patchUserStatus
+ * Membungkus request PATCH /api/admin/users/:id/status agar lebih ringkas.
+ * Parameter { sessionId, csrf } opsional supaya bisa menguji skenario tanpa login atau tanpa token CSRF.
+ */
+function patchUserStatus(userId, body, { sessionId, csrf } = {}) {
+  const headers = { 'Content-Type': 'application/json' }; // Beri tahu Express bahwa body berformat JSON
+  if (sessionId) headers['Authorization'] = `Bearer ${sessionId}`; // Sisipkan token sesi jika disediakan
+  if (csrf) {
+    headers['x-csrf-token'] = csrf.token; // Header CSRF untuk diverifikasi middleware verifyCsrfToken
+    headers['Cookie'] = csrf.cookieHeader; // Cookie CSRF pasangan dari header di atas
+  }
 
-  // 2. SETUP DATA UJI: Membuat 1 akun Admin aktif yang memiliki token sesi login sah
+  return fetch(`${baseUrl}/api/admin/users/${userId}/status`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify(body) // Ubah objek JS menjadi string JSON sebelum dikirim lewat HTTP
+  });
+}
+
+// ----------------------------------------------------------------------------
+// TC-16 (Positif): Lihat daftar user tanpa kebocoran password_hash & toggle status -> audit_logs
+// ----------------------------------------------------------------------------
+test('TC-16 (Positif): Admin melihat daftar user tanpa password_hash, menonaktifkan user, dan tercatat di audit_logs', async () => {
+  const csrf = await getCsrfToken(); // Ambil token CSRF valid untuk request PATCH
   const { sessionId: adminSessionId } = await createUserAndSession({
-    name: 'Admin PosTera',
-    email: 'admin.utama@postera.ac.id',
-    password: 'AdminPassword123',
+    name: 'Admin Uji',
+    email: 'admin@postera.ac.id',
+    password: 'AdminPassword123!',
     role: 'admin',
     isActive: true
   });
-
-  // 3. SETUP DATA TARGET: Membuat 1 akun Mahasiswa aktif yang nantinya akan dinonaktifkan
   const { user: studentUser } = await createUserAndSession({
-    name: 'Mahasiswa Uji',
-    email: 'mahasiswa.uji@student.itera.ac.id',
-    password: 'StudentPassword123',
+    name: 'User A',
+    email: 'user_a@student.itera.ac.id',
+    password: 'StudentPassword123!',
     role: 'mahasiswa',
     isActive: true
   });
 
-  // 4. EKSEKUSI REQUEST: Admin mengirim request HTTP PATCH dengan header CSRF valid
-  const res = await fetch(`${baseUrl}/api/admin/users/${studentUser.id}/status`, {
-    method: 'PATCH',
-    headers: {
-      'Authorization': `Bearer ${adminSessionId}`, // Token sesi Admin
-      'Content-Type': 'application/json',
-      'x-csrf-token': csrfToken,                  // Token proteksi CSRF
-      'Cookie': cookieHeader                      // Cookie CSRF
-    },
-    body: JSON.stringify({ is_active: false })    // Parameter perubahan: dinonaktifkan
+  // 1. Kirim GET /api/admin/users dengan sesi Admin yang sah
+  const listRes = await fetch(`${baseUrl}/api/admin/users`, {
+    headers: { Authorization: `Bearer ${adminSessionId}` }
   });
+  assert.strictEqual(listRes.status, 200); // Ekspektasi: HTTP 200 OK
 
-  // 5. VERIFIKASI STATUS HTTP: Server wajib merespons dengan kode 200 OK
-  assert.strictEqual(
-    res.status,
-    200,
-    'Admin yang sah harus berhasil menonaktifkan status akun pengguna dengan kode HTTP 200'
-  );
+  const listData = await listRes.json();
+  assert.strictEqual(listData.total, 2); // Total harus 2 user (1 admin + 1 mahasiswa)
+  assert.strictEqual(Array.isArray(listData.users), true); // Pastikan properti users berbentuk array
+  for (const u of listData.users) {
+    // KRITIS (SR-CONF-01): password_hash harus undefined (tidak ikut diselect/dikirim ke client)
+    assert.strictEqual(u.password_hash, undefined, 'password_hash tidak boleh bocor pada respons API');
+    // Pastikan field profil non-sensitif tetap ada
+    assert.ok(u.id && u.name && u.email && u.role);
+  }
 
-  // 6. VERIFIKASI BODY RESPON: Memastikan data JSON yang dikembalikan mengonfirmasi is_active bernilai false
-  const data = await res.json();
-  assert.strictEqual(
-    data.user.is_active,
-    false,
-    'Respons JSON dari server harus mengonfirmasi status pengguna kini bernilai false'
-  );
+  // 2. Kirim PATCH untuk menonaktifkan user_a (is_active: false)
+  const patchRes = await patchUserStatus(studentUser.id, { is_active: false }, { sessionId: adminSessionId, csrf });
+  assert.strictEqual(patchRes.status, 200); // Ekspektasi: HTTP 200 OK
 
-  // 7. VERIFIKASI DATABASE (INTEGRITAS DATA): Memastikan nilai di tabel users benar-benar berubah di PostgreSQL
-  const dbCheck = await pool.query(
-    'SELECT is_active FROM users WHERE id = $1',
-    [studentUser.id]
-  );
-  assert.strictEqual(
-    dbCheck.rows[0].is_active,
-    false,
-    'Integritas DB: Nilai kolom is_active pada tabel users harus benar-benar berubah menjadi false'
-  );
+  const patchData = await patchRes.json();
+  assert.strictEqual(patchData.user.is_active, false); // Respons JSON harus mengonfirmasi is_active = false
 
-  // 8. VERIFIKASI AUDIT LOG (SR-AUD-01): Memastikan aksi Admin otomatis terekam tanpa bisa dimanipulasi
+  // Verifikasi langsung ke PostgreSQL apakah kolom is_active benar-benar berubah
+  const dbCheck = await pool.query('SELECT is_active FROM users WHERE id = $1', [studentUser.id]);
+  assert.strictEqual(dbCheck.rows[0].is_active, false);
+
+  // Verifikasi tabel audit_logs merekam aksi Admin (SR-LOG-01)
   const logCheck = await pool.query(
     'SELECT action, entity_type, entity_id FROM audit_logs WHERE entity_id = $1',
     [studentUser.id]
   );
-  assert.ok(
-    logCheck.rows.length > 0,
-    'Kritis: Aksi perubahan status akun WAJIB tercatat di tabel audit_logs untuk kepatuhan SDL (SR-AUD-01)'
-  );
-  assert.strictEqual(
-    logCheck.rows[0].action,
-    'TOGGLE_USER_STATUS',
-    'Nama action pada audit_logs harus akurat yaitu TOGGLE_USER_STATUS'
-  );
+  assert.ok(logCheck.rows.length > 0, 'Aksi toggle wajib tercatat di audit_logs');
+  assert.strictEqual(logCheck.rows[0].action, 'TOGGLE_USER_STATUS'); // Nama aksi harus tepat
+  assert.strictEqual(logCheck.rows[0].entity_type, 'users'); // Target entitas harus tabel users
 });
 
-// ============================================================================
-// TEST CASE 7 (UJI NEGATIF): VALIDASI INPUT & KETAHANAN PARAMETER (TYPE SAFETY)
-// 
-// Kebutuhan Keamanan: SR-VAL-01 (Validasi Input Server-Side & Anti-Tampering)
-// Sudut Pengujian: Negatif (Input sengaja dirusak/manipulasi parameter)
-// Deskripsi: Membuktikan bahwa server menolak manipulasi parameter URL (ID bukan integer)
-//            dan manipulasi tipe data body (is_active dikirim string, bukan boolean).
-// ============================================================================
-test('Security Test 7: Validasi input menolak parameter tidak valid (HTTP 422)', async () => {
-  // 1. SETUP: Ambil token CSRF dan akun Admin sah
-  const { token: csrfToken, cookieHeader } = await getCsrfToken();
+// ----------------------------------------------------------------------------
+// TC-17 (Negatif): Akses ilegal oleh anonim/mahasiswa/nonaktif & request tanpa CSRF ditolak
+// ----------------------------------------------------------------------------
+test('TC-17 (Negatif): Akses tanpa sesi (401), mahasiswa/nonaktif ke rute admin (403), dan tanpa CSRF (403)', async () => {
+  const csrf = await getCsrfToken();
   const { sessionId: adminSessionId } = await createUserAndSession({
-    name: 'Admin PosTera',
-    email: 'admin.validator@postera.ac.id',
-    password: 'AdminPassword123',
+    name: 'Admin Uji',
+    email: 'admin@postera.ac.id',
+    password: 'AdminPassword123!',
     role: 'admin',
     isActive: true
   });
-
-  // 2. SKENARIO NEGATIF A (Parameter Tampering): Mengirim ID berupa string 'abc'
-  const resBadId = await fetch(`${baseUrl}/api/admin/users/abc/status`, {
-    method: 'PATCH',
-    headers: {
-      'Authorization': `Bearer ${adminSessionId}`,
-      'Content-Type': 'application/json',
-      'x-csrf-token': csrfToken,
-      'Cookie': cookieHeader
-    },
-    body: JSON.stringify({ is_active: false })
+  const { sessionId: inactiveAdminSessionId } = await createUserAndSession({
+    name: 'Admin Nonaktif',
+    email: 'admin.nonaktif@postera.ac.id',
+    password: 'AdminPassword123!',
+    role: 'admin',
+    isActive: false // Admin ini sengaja diset nonaktif
   });
-  // Server harus menolak format salah dengan HTTP 422
-  assert.strictEqual(
-    resBadId.status,
-    422,
-    'Parameter ID yang bukan integer positif harus ditolak dengan kode HTTP 422'
-  );
-
-  // 3. SKENARIO NEGATIF B (Type Confusion): Mengirim is_active berupa string bukan boolean
-  const resBadBody = await fetch(`${baseUrl}/api/admin/users/1/status`, {
-    method: 'PATCH',
-    headers: {
-      'Authorization': `Bearer ${adminSessionId}`,
-      'Content-Type': 'application/json',
-      'x-csrf-token': csrfToken,
-      'Cookie': cookieHeader
-    },
-    body: JSON.stringify({ is_active: 'bukan_boolean' })
+  const { user: targetUser, sessionId: studentSessionId } = await createUserAndSession({
+    name: 'User B',
+    email: 'user_b@student.itera.ac.id',
+    password: 'StudentPassword123!',
+    role: 'mahasiswa',
+    isActive: true
   });
-  // Server harus menolak tipe non-boolean dengan HTTP 422
-  assert.strictEqual(
-    resBadBody.status,
-    422,
-    'Field is_active yang bukan bertipe boolean murni (true/false) harus ditolak dengan kode HTTP 422'
-  );
+
+  // 1. Pengunjung anonim (tanpa header Authorization / cookie sesi) wajib ditolak 401 Unauthorized
+  const anonRes = await fetch(`${baseUrl}/api/admin/users`);
+  assert.strictEqual(anonRes.status, 401);
+
+  // 2. Admin yang akunnya nonaktif wajib ditolak 403 Forbidden oleh authenticateUser
+  const inactiveRes = await fetch(`${baseUrl}/api/admin/users`, {
+    headers: { Authorization: `Bearer ${inactiveAdminSessionId}` }
+  });
+  assert.strictEqual(inactiveRes.status, 403);
+
+  // 3. Mahasiswa tidak boleh mengakses GET /api/admin/users (ditolak middleware requireAdmin -> 403)
+  const mhsGetRes = await fetch(`${baseUrl}/api/admin/users`, {
+    headers: { Authorization: `Bearer ${studentSessionId}` }
+  });
+  assert.strictEqual(mhsGetRes.status, 403);
+  assert.strictEqual((await mhsGetRes.json()).detail, 'Akses ditolak.');
+
+  // 4. Mahasiswa tidak boleh menonaktifkan user meskipun membawa token CSRF sah -> tetap ditolak 403
+  const mhsPatchRes = await patchUserStatus(targetUser.id, { is_active: false }, { sessionId: studentSessionId, csrf });
+  assert.strictEqual(mhsPatchRes.status, 403);
+  assert.strictEqual((await mhsPatchRes.json()).detail, 'Akses ditolak.');
+
+  // 5. Admin mengirim PATCH tanpa parameter csrf -> ditolak 403 oleh middleware verifyCsrfToken (SR-INP-04)
+  const noCsrfRes = await patchUserStatus(targetUser.id, { is_active: false }, { sessionId: adminSessionId });
+  assert.strictEqual(noCsrfRes.status, 403);
+
+  // Pastikan seluruh percobaan ilegal di atas tidak mengubah status targetUser di DB
+  const dbCheck = await pool.query('SELECT is_active FROM users WHERE id = $1', [targetUser.id]);
+  assert.strictEqual(dbCheck.rows[0].is_active, true);
 });
 
-// ============================================================================
-// TEST CASE 8 (KONDISI BATAS): PENCEGAHAN ADMIN MENONAKTIFKAN DIRINYA SENDIRI
-// 
-// Kebutuhan Keamanan: SR-AUTHZ-02 & Pencegahan DoS / System Lockout
-// Sudut Pengujian: Kondisi Batas / Edge Case
-// Deskripsi: Memastikan sistem memblokir jika Admin tidak sengaja mencoba menonaktifkan
-//            akun miliknya sendiri demi mencegah kelumpuhan akses admin (lockout).
-// ============================================================================
-test('Security Test 8: Admin dilarang menonaktifkan akun miliknya sendiri (HTTP 400)', async () => {
-  // 1. SETUP: Ambil token CSRF dan akun Admin
-  const { token: csrfToken, cookieHeader } = await getCsrfToken();
-  const { user: adminUser, sessionId: adminSessionId } = await createUserAndSession({
-    name: 'Admin Utama',
-    email: 'admin.self@postera.ac.id',
-    password: 'AdminPassword123',
+// ----------------------------------------------------------------------------
+// TC-18 (Kondisi Batas & Negatif): Validasi ID (0, -1, abc -> 422), tipe body (422), & ID tidak ada (404)
+// ----------------------------------------------------------------------------
+test('TC-18 (Kondisi Batas & Negatif): ID tidak valid & tipe is_active salah ditolak (422), ID tidak ada ditolak (404)', async () => {
+  const csrf = await getCsrfToken();
+  const { sessionId: adminSessionId } = await createUserAndSession({
+    name: 'Admin Uji',
+    email: 'admin@postera.ac.id',
+    password: 'AdminPassword123!',
     role: 'admin',
     isActive: true
   });
 
-  // 2. SKENARIO UJI: Admin mengirim request PATCH menonaktifkan ID miliknya sendiri
-  const res = await fetch(`${baseUrl}/api/admin/users/${adminUser.id}/status`, {
-    method: 'PATCH',
-    headers: {
-      'Authorization': `Bearer ${adminSessionId}`,
-      'Content-Type': 'application/json',
-      'x-csrf-token': csrfToken,
-      'Cookie': cookieHeader
-    },
-    body: JSON.stringify({ is_active: false })
+  // 1. Loop uji parameter ID batas & format salah: '0' (batas bawah), '-1' (negatif), 'abc' (string) -> wajib 422
+  for (const invalidId of ['0', '-1', 'abc']) {
+    const res = await patchUserStatus(invalidId, { is_active: false }, { sessionId: adminSessionId, csrf });
+    assert.strictEqual(res.status, 422, `ID "${invalidId}" harus ditolak dengan HTTP 422`);
+  }
+
+  // 2. Loop uji tipe body salah: is_active berupa string 'false' dan body kosong {} -> wajib 422
+  for (const invalidBody of [{ is_active: 'false' }, {}]) {
+    const res = await patchUserStatus(1, invalidBody, { sessionId: adminSessionId, csrf });
+    assert.strictEqual(res.status, 422, `Body ${JSON.stringify(invalidBody)} harus ditolak dengan HTTP 422`);
+  }
+
+  // 3. Uji ID integer positif valid tetapi datanya tidak ada di tabel users -> wajib 404 Not Found
+  const notFoundRes = await patchUserStatus(999999, { is_active: false }, { sessionId: adminSessionId, csrf });
+  assert.strictEqual(notFoundRes.status, 404);
+});
+
+// ----------------------------------------------------------------------------
+// TC-19 (Kondisi Batas): Pencegahan Admin menonaktifkan akunnya sendiri (HTTP 400)
+// ----------------------------------------------------------------------------
+test('TC-19 (Kondisi Batas): Admin dilarang menonaktifkan akun miliknya sendiri (HTTP 400)', async () => {
+  const csrf = await getCsrfToken();
+  const { user: adminUser, sessionId: adminSessionId } = await createUserAndSession({
+    name: 'Admin Uji',
+    email: 'admin@postera.ac.id',
+    password: 'AdminPassword123!',
+    role: 'admin',
+    isActive: true
   });
 
-  // 3. VERIFIKASI: Server wajib menolak dengan kode HTTP 400 Bad Request
-  assert.strictEqual(
-    res.status,
-    400,
-    'Sistem wajib menolak self-deactivation dengan HTTP 400 demi mencegah penguncian sistem (system lockout)'
-  );
+  // Admin mengirim PATCH ke ID miliknya sendiri (adminUser.id) dengan is_active: false -> ditolak 400 (anti system lockout)
+  const res = await patchUserStatus(adminUser.id, { is_active: false }, { sessionId: adminSessionId, csrf });
+  assert.strictEqual(res.status, 400);
 
-  // 4. VERIFIKASI PESAN: Pesan penolakan harus jelas
+  // Pastikan pesan error menjelaskan alasan penolakan self-deactivation
   const data = await res.json();
-  assert.ok(
-    data.detail.includes('tidak diizinkan') || data.detail.includes('lockout'),
-    'Pesan penolakan harus jelas menjelaskan bahwa admin tidak boleh menonaktifkan akunnya sendiri'
+  assert.ok(data.detail.includes('tidak diizinkan') || data.detail.includes('lockout'));
+
+  // Pastikan akun admin tersebut tetap aktif di database
+  const dbCheck = await pool.query('SELECT is_active FROM users WHERE id = $1', [adminUser.id]);
+  assert.strictEqual(dbCheck.rows[0].is_active, true);
+});
+
+// ----------------------------------------------------------------------------
+// TC-20 (Skenario Dunia Nyata): User dinonaktifkan gagal login, lalu berhasil setelah diaktifkan kembali
+// ----------------------------------------------------------------------------
+test('TC-20 (Skenario Dunia Nyata): User nonaktif gagal login (403), lalu bisa login lagi setelah diaktifkan (200)', async () => {
+  const csrf = await getCsrfToken();
+  const { sessionId: adminSessionId } = await createUserAndSession({
+    name: 'Admin Uji',
+    email: 'admin@postera.ac.id',
+    password: 'AdminPassword123!',
+    role: 'admin',
+    isActive: true
+  });
+
+  const studentEmail = 'user_a@student.itera.ac.id';
+  const studentPassword = 'StudentPassword123!';
+  const { user: studentUser } = await createUserAndSession({
+    name: 'User A',
+    email: studentEmail,
+    password: studentPassword,
+    role: 'mahasiswa',
+    isActive: true
+  });
+
+  // 1. Admin menonaktifkan user_a terlebih dahulu
+  const deactivateRes = await patchUserStatus(studentUser.id, { is_active: false }, { sessionId: adminSessionId, csrf });
+  assert.strictEqual(deactivateRes.status, 200);
+
+  // 2. user_a mencoba login lewat POST /api/auth/login dengan kredensial benar -> wajib ditolak 403
+  const failedLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-csrf-token': csrf.token,
+      'Cookie': csrf.cookieHeader
+    },
+    body: JSON.stringify({ email: studentEmail, password: studentPassword })
+  });
+  assert.strictEqual(failedLoginRes.status, 403);
+  assert.ok((await failedLoginRes.json()).detail.includes('dinonaktifkan'));
+
+  // 3. Admin mengaktifkan kembali akun user_a (is_active: true)
+  const reactivateRes = await patchUserStatus(studentUser.id, { is_active: true }, { sessionId: adminSessionId, csrf });
+  assert.strictEqual(reactivateRes.status, 200);
+
+  // 4. user_a login kembali dengan kredensial yang sama -> sekarang berhasil (200)
+  const successLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-csrf-token': csrf.token,
+      'Cookie': csrf.cookieHeader
+    },
+    body: JSON.stringify({ email: studentEmail, password: studentPassword })
+  });
+  assert.strictEqual(successLoginRes.status, 200);
+
+  // 5. Pastikan kedua aksi toggle (nonaktifkan & aktifkan kembali) tercatat sebagai 2 entri di audit_logs
+  const logsRes = await pool.query(
+    `SELECT action FROM audit_logs WHERE entity_id = $1 AND action = 'TOGGLE_USER_STATUS'`,
+    [studentUser.id]
   );
+  assert.strictEqual(logsRes.rows.length, 2);
 });
