@@ -1,0 +1,11 @@
+Task ID,Message Type,Req. Timestamp,Method,URL,Code,Reason,RTT,Size Req. Header,Size Req. Body,Size Resp. Header,Size Resp. Body,Highest Alert,State,Payloads
+0,Original,Wed Dec 02 19:28:04 WIB 2026,POST,http://localhost:8000/api/articles/16/comments,201,Created,1090,862,26,347,127,,,[]
+9,Fuzzed,Wed Dec 02 19:29:03 WIB 2026,POST,http://localhost:8000/api/articles/16/comments,400,Bad Request,14,862,22,381,1276,,,"[>""']"
+8,Fuzzed,Wed Dec 02 19:29:03 WIB 2026,POST,http://localhost:8000/api/articles/16/comments,400,Bad Request,18,862,53,381,1278,,,"[<<script>alert(""xss"");//<</script>]"
+2,Fuzzed,Wed Dec 02 19:29:03 WIB 2026,POST,http://localhost:8000/api/articles/16/comments,400,Bad Request,803,862,72,350,45,,,"[<script>alert(string.fromcharcode(88,83,83))</script>]"
+5,Fuzzed,Wed Dec 02 19:29:03 WIB 2026,POST,http://localhost:8000/api/articles/16/comments,400,Bad Request,819,862,47,350,45,,,[`> <script>alert(5)</script>]
+1,Fuzzed,Wed Dec 02 19:29:03 WIB 2026,POST,http://localhost:8000/api/articles/16/comments,400,Bad Request,842,862,48,350,45,,,[<script>alert('xss')</script>]
+6,Fuzzed,Wed Dec 02 19:29:03 WIB 2026,POST,http://localhost:8000/api/articles/16/comments,400,Bad Request,845,862,46,350,45,,,[> <script>alert(4)</script>]
+3,Fuzzed,Wed Dec 02 19:29:03 WIB 2026,POST,http://localhost:8000/api/articles/16/comments,400,Bad Request,850,862,52,350,45,,,[</title><script>alert(1)</script>]
+4,Fuzzed,Wed Dec 02 19:29:03 WIB 2026,POST,http://localhost:8000/api/articles/16/comments,400,Bad Request,859,862,47,350,45,,,['> <script>alert(3)</script>]
+7,Fuzzed,Wed Dec 02 19:29:03 WIB 2026,POST,http://localhost:8000/api/articles/16/comments,400,Bad Request,867,862,52,350,45,,,[</title><script>alert(1)</script>]
