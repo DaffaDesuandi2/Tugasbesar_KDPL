@@ -11,5 +11,5 @@
 | 3 | Missing Anti-clickjacking Header (CWE-1021) | Medium | Temuan ini adalah kondisi ketika server tidak mengirimkan header keamanan untuk melarang halaman aplikasi **PosTera** dimuat di dalam elemen `<iframe>` milik situs web lain. Pada hasil `curl.exe -i http://localhost:5173` di atas (dari baris `HTTP/1.1 200 OK` hingga `Content-Length: 924`), terbukti tidak ada header `X-Frame-Options` maupun `Content-Security-Policy: frame-ancestors`. | Valid (True Positive) | `docs/evidence/verifikasi-dast/dast-03-missing-anti-clickjacking.png` |
 | | | | | | |
 | | | | | | |
-| | | | | | |
+| 6 | X-Content-Type-Options Header Missing (CWE-693) | Low | Temuan ini terjadi ketika server tidak mengirimkan header anti-MIME-sniffing `X-Content-Type-Options: nosniff`. Pada hasil `curl.exe -i http://localhost:5173/src/main.jsx` (status `HTTP/1.1 200 OK`, `Content-Type: text/javascript`) dan `curl.exe -i http://localhost:8000` (status `HTTP/1.1 200 OK`, `Content-Type: application/json; charset=utf-8`), terbukti tidak terdapat header `X-Content-Type-Options: nosniff` pada *response headers*. | Valid (True Positive) | `docs/evidence/verifikasi-dast/dast-06-x-content-type-options-missing.png` |
 | | | | | | |
