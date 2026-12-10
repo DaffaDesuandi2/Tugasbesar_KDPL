@@ -1,7 +1,11 @@
 import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
+import { fileURLToPath } from 'url';
 
 dotenv.config();
+if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
+  dotenv.config({ path: fileURLToPath(new URL('.env', import.meta.url)) });
+}
 
 let transporter = null;
 
@@ -18,9 +22,8 @@ if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
 }
 
 export async function sendOtpEmail(toEmail, otp) {
-  console.log(`[PosTera OTP] Kode verifikasi untuk ${toEmail}: ${otp}`);
-
   if (!transporter) {
+    console.log(`[PosTera OTP Fallback] EMAIL_USER/EMAIL_PASS belum diisi. Kode verifikasi untuk ${toEmail}: ${otp}`);
     return;
   }
 
@@ -43,8 +46,9 @@ export async function sendOtpEmail(toEmail, otp) {
 
   try {
     await transporter.sendMail(mailOptions);
-    console.log(`[PosTera Mailer] Email OTP BERHASIL terkirim ke: ${toEmail}`);
+    console.log(`[PosTera Mailer] Email OTP berhasil dikirim ke: ${toEmail}`);
   } catch (error) {
     console.error(`[PosTera Mailer] Gagal mengirim email ke ${toEmail}:`, error.message);
+    throw error;
   }
 }
