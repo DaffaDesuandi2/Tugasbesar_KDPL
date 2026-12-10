@@ -9,6 +9,7 @@ function isCrossSiteCookieEnv() {
   return (
     process.env.COOKIE_SAMESITE_NONE === 'true' ||
     process.env.RENDER === 'true' ||
+    Boolean(process.env.VERCEL) ||
     Boolean(process.env.FRONTEND_URL && process.env.FRONTEND_URL.trim().startsWith('https://'))
   );
 }
