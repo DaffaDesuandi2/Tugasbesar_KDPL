@@ -5,6 +5,7 @@ import {
   SESSION_COOKIE_NAME,
   SESSION_EXPIRE_HOURS,
   generateSessionId,
+  getClearSessionCookieOptions,
   getSessionCookieOptions,
   hashPassword,
   loginLimiter,
@@ -319,11 +320,7 @@ authRouter.post('/logout', authenticateUser, async (req, res) => {
       ipAddress: getClientIp(req),
     });
 
-    res.clearCookie(SESSION_COOKIE_NAME, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production'
-    });
+    res.clearCookie(SESSION_COOKIE_NAME, getClearSessionCookieOptions());
 
     return res.status(200).json({ message: 'Logout berhasil.' });
   } catch (error) {

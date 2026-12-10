@@ -5,20 +5,47 @@ import rateLimit from 'express-rate-limit';
 export const SESSION_COOKIE_NAME = 'postera_session';
 export const SESSION_EXPIRE_HOURS = 24;
 
-export function getSessionCookieOptions() {
+function isCrossSiteCookieEnv() {
+  return (
+    process.env.COOKIE_SAMESITE_NONE === 'true' ||
+    process.env.RENDER === 'true' ||
+    Boolean(process.env.FRONTEND_URL && process.env.FRONTEND_URL.trim().startsWith('https://'))
+  );
+}
+
+function buildCookieOptions(httpOnly, extra = {}) {
+  const crossSite = isCrossSiteCookieEnv();
   return {
-    maxAge: SESSION_EXPIRE_HOURS * 3600 * 1000,
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production'
+    ...extra,
+    httpOnly,
+    sameSite: crossSite ? 'none' : 'lax',
+    secure: crossSite || process.env.NODE_ENV === 'production'
   };
 }
+
+export function getSessionCookieOptions() {
+  return buildCookieOptions(true, { maxAge: SESSION_EXPIRE_HOURS * 3600 * 1000 });
+}
+
+export function getClearSessionCookieOptions() {
+  return buildCookieOptions(true);
+}
+
+export function getCsrfCookieOptions() {
+  return buildCookieOptions(false);
+}
+
+const extraOrigins = (process.env.FRONTEND_URL || '')
+  .split(',')
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
 
 export const ALLOWED_ORIGINS = [
   'http://localhost:5173',
   'http://localhost:3000',
   'http://127.0.0.1:5173',
-  'http://127.0.0.1:3000'
+  'http://127.0.0.1:3000',
+  ...extraOrigins
 ];
 
 export async function hashPassword(password) {

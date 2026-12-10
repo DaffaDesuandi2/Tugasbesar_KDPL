@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { getCsrfCookieOptions } from '../security.js';
 
 export const CSRF_COOKIE_NAME = 'postera_csrf';
 const activeTokens = new Set();
@@ -20,11 +21,7 @@ export function csrfTokenHandler(req, res) {
     activeTokens.delete(first);
   }
 
-  res.cookie(CSRF_COOKIE_NAME, token, {
-    httpOnly: false,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production'
-  });
+  res.cookie(CSRF_COOKIE_NAME, token, getCsrfCookieOptions());
 
   return res.status(200).json({ csrfToken: token });
 }
