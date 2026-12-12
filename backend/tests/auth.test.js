@@ -138,6 +138,12 @@ test('TC-03: rate limiting memblokir percobaan login ke-6 (HTTP 429)', async () 
   assert.ok(data.detail.includes('Terlalu banyak'));
 });
 
+function extractSessionCookie(res) {
+  const setCookie = res.headers.get('set-cookie') || '';
+  const match = setCookie.match(/postera_session=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
 test('TC-04: regenerasi ID sesi saat login dan invalidasi sesi saat logout', async () => {
   const { token, cookieHeader } = await getCsrf();
 
@@ -169,7 +175,9 @@ test('TC-04: regenerasi ID sesi saat login dan invalidasi sesi saat logout', asy
   });
   assert.strictEqual(loginRes1.status, 200);
   const data1 = await loginRes1.json();
-  const session1 = data1.session_id;
+  assert.strictEqual(data1.session_id, undefined);
+  const session1 = extractSessionCookie(loginRes1);
+  assert.ok(session1);
 
   const loginRes2 = await fetch(`${baseUrl}/api/auth/login`, {
     method: 'POST',
@@ -185,7 +193,9 @@ test('TC-04: regenerasi ID sesi saat login dan invalidasi sesi saat logout', asy
   });
   assert.strictEqual(loginRes2.status, 200);
   const data2 = await loginRes2.json();
-  const session2 = data2.session_id;
+  assert.strictEqual(data2.session_id, undefined);
+  const session2 = extractSessionCookie(loginRes2);
+  assert.ok(session2);
 
   assert.notStrictEqual(session1, session2);
 

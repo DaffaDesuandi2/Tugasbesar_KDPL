@@ -297,8 +297,7 @@ authRouter.post('/login', loginLimiter, validateLoginInput, async (req, res) => 
         role: user.role,
         is_active: user.is_active,
         created_at: user.created_at
-      },
-      session_id: newSessionId
+      }
     });
   } catch (error) {
     return res.status(500).json({ detail: 'Terjadi kesalahan saat login.' });
