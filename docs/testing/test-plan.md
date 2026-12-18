@@ -81,15 +81,15 @@ Membuktikan secara nyata bahwa seluruh kontrol keamanan PosTera berjalan sesuai 
 - **Minggu 4:** Eksekusi penuh 25 *test case* (uji silang), DAST (OWASP ZAP), & *fuzzing* input.
 - **Minggu 5:** Uji silang antar-kelompok, *retest* perbaikan temuan, & *regression testing*.
 
-### Pembagian Penguji (Tidak Menguji Modul Sendiri)
+### Pembagian Penguji per Modul & Test Case
 
-| Modul | Pembuat Modul | Penguji (Cross-Tester) |
-| :--- | :--- | :--- |
-| Modul Autentikasi & Sesi | Andre | Grace & Arsa |
-| Modul CRUD Artikel & SQLi | Grace | Andre & Daffa |
-| Modul Komentar, Anti-XSS & IDOR | Ragil | Daffa & Arsa |
-| Modul Manajemen Admin | Arsa | Ragil & Andre |
-| Modul Middleware RBAC & Audit Log | Daffa | Ragil & Grace |
+| Modul | Penguji | 
+| :--- | :--- |
+| Modul Autentikasi & Sesi (`TC-01` s.d. `TC-05`) | Andre |
+| Modul CRUD Artikel & SQLi (`TC-06` s.d. `TC-10`) | Grace | 
+| Modul Komentar, Anti-XSS & IDOR (`TC-11` s.d. `TC-15`) | Ragil |
+| Modul Manajemen Admin (`TC-16` s.d. `TC-20`) | Arsa | 
+| Modul Middleware RBAC & Audit Log (`TC-21` s.d. `TC-25`) | Daffa |
 
 ---
 
