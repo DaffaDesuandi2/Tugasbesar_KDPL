@@ -5,13 +5,28 @@ dotenv.config();
 
 const { Pool } = pg;
 
-const connectionString = process.env.DATABASE_URL || 'postgresql://postgres:123140131@localhost:5433/postera_db';
-const isCloudDb = !connectionString.includes('localhost') && !connectionString.includes('127.0.0.1');
+/**
+ * Membangun konfigurasi PostgreSQL Pool dari environment variables.
+ * Mewajibkan DATABASE_URL dan menegakkan verifikasi sertifikat TLS untuk DB cloud.
+ */
+export function buildPoolConfig(env = process.env) {
+  const connectionString = env.DATABASE_URL;
+  if (!connectionString || !connectionString.trim()) {
+    throw new Error('DATABASE_URL environment variable is required');
+  }
 
-export const pool = new Pool({
-  connectionString,
-  ssl: isCloudDb ? { rejectUnauthorized: false } : false
-});
+  const isCloudDb = !connectionString.includes('localhost') && !connectionString.includes('127.0.0.1');
+  const ssl = isCloudDb
+    ? {
+        rejectUnauthorized: true,
+        ...(env.DB_SSL_CA ? { ca: env.DB_SSL_CA } : {})
+      }
+    : false;
+
+  return { connectionString, ssl };
+}
+
+export const pool = new Pool(buildPoolConfig());
 
 export async function initDatabase() {
   const client = await pool.connect();
